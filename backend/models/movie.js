@@ -1,83 +1,43 @@
-const getFetch = () => {
-  if (typeof globalThis.fetch === 'function') return globalThis.fetch;
-  try {
-    const mod = require('node-fetch');
-    return typeof mod === 'function' ? mod : mod.default;
-  } catch {
-    return null;
-  }
-};
-const { getYear, isBlocked } = require('../utils/helpers');
+const { tmdbFetch, filterAndNormalizeMovies } = require('../services/tmdbClient');
+const { isBlocked } = require('../utils/helpers');
 
-const TMDB_BASE = 'https://api.themoviedb.org/3';
-const DEFAULT_TMDB_API_KEY = 'c00a129541b13f723b08893d51be29ea';
-const getApiKey = () => process.env.TMDB_API_KEY || DEFAULT_TMDB_API_KEY;
-
-const tmdbFetch = async (endpoint, params = {}) => {
-  const url = new URL(`${TMDB_BASE}${endpoint}`);
-  url.search = new URLSearchParams({
-    api_key: getApiKey(),
-    language: 'en-US',
-    ...params,
-  });
-  const fetchFn = getFetch();
-  if (!fetchFn) throw new Error('Fetch function not available');
-  const res = await fetchFn(url.toString(), {
-    headers: {
-      'Accept': 'application/json',
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
-    }
-  });
-  return res.json();
-};
-
-const filterMovies = (movies) => {
-  if (!movies) return [];
-  return movies.filter(m => !isBlocked(m.title || m.name));
-};
-
-// Trending
-exports.getTrending = async (req, res) => {
+exports.getTrending = async (req, res, next) => {
   try {
     const data = await tmdbFetch('/trending/movie/day');
-    res.json({ success: true, results: filterMovies(data.results || []) });
+    res.json({ success: true, results: filterAndNormalizeMovies(data.results || []) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    next(err);
   }
 };
 
-// Top Rated
-exports.getTopRated = async (req, res) => {
+exports.getTopRated = async (req, res, next) => {
   try {
     const data = await tmdbFetch('/movie/top_rated');
-    res.json({ success: true, results: filterMovies(data.results) });
+    res.json({ success: true, results: filterAndNormalizeMovies(data.results) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    next(err);
   }
 };
 
-// Now Playing
-exports.getNowPlaying = async (req, res) => {
+exports.getNowPlaying = async (req, res, next) => {
   try {
     const data = await tmdbFetch('/movie/now_playing');
-    res.json({ success: true, results: filterMovies(data.results) });
+    res.json({ success: true, results: filterAndNormalizeMovies(data.results) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    next(err);
   }
 };
 
-// Popular
-exports.getPopular = async (req, res) => {
+exports.getPopular = async (req, res, next) => {
   try {
     const data = await tmdbFetch('/movie/popular');
-    res.json({ success: true, results: filterMovies(data.results) });
+    res.json({ success: true, results: filterAndNormalizeMovies(data.results) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    next(err);
   }
 };
 
-// Discover
-exports.discover = async (req, res) => {
+exports.discover = async (req, res, next) => {
   try {
     const { genre, language, sort } = req.query;
     const params = {
@@ -87,42 +47,39 @@ exports.discover = async (req, res) => {
     if (genre && genre !== 'all') params.with_genres = genre;
     if (language && language !== 'all') params.with_original_language = language;
     const data = await tmdbFetch('/discover/movie', params);
-    res.json({ success: true, results: filterMovies(data.results) });
+    res.json({ success: true, results: filterAndNormalizeMovies(data.results) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    next(err);
   }
 };
 
-// Search
-exports.search = async (req, res) => {
+exports.search = async (req, res, next) => {
   try {
     const { query } = req.params;
     const data = await tmdbFetch('/search/movie', { query });
-    res.json({ success: true, results: filterMovies(data.results) });
+    res.json({ success: true, results: filterAndNormalizeMovies(data.results) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    next(err);
   }
 };
 
-// Detail
-exports.getDetail = async (req, res) => {
+exports.getDetail = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const data = await tmdbFetch(`/movie/${id}`, { append_to_response: 'videos,credits,recommendations' });
+    const data = await tmdbFetch(`/movie/${encodeURIComponent(id)}`, { append_to_response: 'videos,credits,recommendations' });
     if (!data || data.status_code) {
       return res.status(404).json({ success: false, message: 'Movie not found' });
     }
     res.json({ success: true, data });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    next(err);
   }
 };
 
-// Find by IMDb ID
-exports.findByImdb = async (req, res) => {
+exports.findByImdb = async (req, res, next) => {
   try {
     const { imdbId } = req.params;
-    const data = await tmdbFetch('/find/' + imdbId, { external_source: 'imdb_id' });
+    const data = await tmdbFetch(`/find/${encodeURIComponent(imdbId)}`, { external_source: 'imdb_id' });
     const results = data?.movie_results || [];
     if (results.length === 0) {
       return res.status(404).json({ success: false, message: 'Not found' });
@@ -133,6 +90,6 @@ exports.findByImdb = async (req, res) => {
     }
     res.json({ success: true, data: movie });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    next(err);
   }
 };

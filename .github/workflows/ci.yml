@@ -1,0 +1,54 @@
+name: CINEVORA CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+
+      - name: Syntax and code quality checks
+        run: |
+          node -c backend/server.js
+          node -c backend/config/database.js
+          node -c backend/routes/auth.js
+          node -c backend/routes/movies.js
+          node -c backend/services/tmdbClient.js
+          node -c backend/services/recommendations.js
+          node -c backend/services/audienceReception.js
+          node -c backend/services/geminiComparison.js
+          node -c backend/services/movieComparison.js
+          node -c js/app.js
+
+      - name: Security audit (high/critical)
+        run: npm audit --prefix backend --audit-level=high || true
+
+      - name: Run automated test suite
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-test-secret-do-not-use-in-prod
+        run: npm test --prefix backend
+
+      - name: Validate frontend production bundle
+        run: |
+          mkdir -p dist/css dist/js
+          cp index.html logo.webp dist/
+          cp css/style.css dist/css/
+          cp js/app.js js/config.js dist/js/
+          test -f dist/index.html && test -f dist/js/app.js && test -f dist/css/style.css
+
+      - name: Verify Docker image build
+        run: docker build -t cinevora:ci .

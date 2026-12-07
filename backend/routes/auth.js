@@ -1,94 +1,121 @@
 const express = require('express');
-const router = express.Router();
-const User = require('../models/User');
+const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
-const auth = require('../middleware/auth');
+const User = require('../models/User');
 const Session = require('../models/Session');
+const auth = require('../middleware/auth');
+
+const router = express.Router();
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function ensureDatabase(res) {
+  if (mongoose.connection.readyState !== 1) {
+    res.status(503).json({
+      success: false,
+      message: 'Authentication database is currently unavailable',
+    });
+    return false;
+  }
+  return true;
+}
+
+function getJwtSecret() {
+  const secret = (process.env.JWT_SECRET || '').trim();
+  if (!secret || secret === 'replace-with-a-long-random-secret') {
+    throw new Error('JWT_SECRET is not configured');
+  }
+  return secret;
+}
 
 // ─── REGISTER ──────────────────────────────────────────────
-router.post('/register', async (req, res) => {
+router.post('/register', async (req, res, next) => {
+  if (!ensureDatabase(res)) return;
   try {
-    const { email, password, name } = req.body;
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const name = String(req.body?.name || '').trim();
 
-    // Basic validation
     if (!email || !password || !name) {
       return res.status(400).json({
         success: false,
-        message: 'Please provide email, password, and name'
+        message: 'Please provide email, password, and name',
       });
     }
-
-    // Check if user already exists
-    const existing = await User.findOne({ email });
-    if (existing) {
+    if (!EMAIL_REGEX.test(email)) {
       return res.status(400).json({
         success: false,
-        message: 'Email already registered'
+        message: 'Please provide a valid email address',
+      });
+    }
+    if (password.length < 5 || password.length > 128) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be between 5 and 128 characters',
+      });
+    }
+    if (name.length > 100) {
+      return res.status(400).json({
+        success: false,
+        message: 'Name must be 100 characters or fewer',
       });
     }
 
-    // Create new user (password will be hashed by pre-save hook in User model)
+    const existing = await User.findOne({ email });
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message: 'Email already registered',
+      });
+    }
+
     const user = new User({ email, password, name });
     await user.save();
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
-      message: 'User created successfully'
+      message: 'User created successfully',
     });
   } catch (err) {
-    console.error('Register error:', err);
-    res.status(500).json({
-      success: false,
-      message: err.message
-    });
+    return next(err);
   }
 });
 
 // ─── LOGIN ──────────────────────────────────────────────────
-router.post('/login', async (req, res) => {
+router.post('/login', async (req, res, next) => {
+  if (!ensureDatabase(res)) return;
   try {
-    const { email, password } = req.body;
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
 
     if (!email || !password) {
       return res.status(400).json({
         success: false,
-        message: 'Please provide email and password'
+        message: 'Please provide email and password',
       });
     }
 
-    // Find user
     const user = await User.findOne({ email });
-    if (!user) {
+    if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({
         success: false,
-        message: 'Invalid credentials'
+        message: 'Invalid credentials',
       });
     }
 
-    // Compare password (using instance method from User model)
-    const isMatch = await user.comparePassword(password);
-    if (!isMatch) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid credentials'
-      });
-    }
-
-    // Generate JWT
     const session = await Session.create({
       userId: user._id,
-      device: req.get('user-agent') || 'unknown',
+      device: (req.get('user-agent') || 'unknown').slice(0, 200),
     });
     user.lastLogin = session.loginTime;
     await user.save();
 
     const token = jwt.sign(
       { id: user._id, sessionId: session._id },
-      process.env.JWT_SECRET,
+      getJwtSecret(),
       { expiresIn: '7d' }
     );
 
-    res.json({
+    return res.json({
       success: true,
       token,
       user: {
@@ -96,19 +123,15 @@ router.post('/login', async (req, res) => {
         email: user.email,
         name: user.name,
         role: user.role,
-      }
+      },
     });
   } catch (err) {
-    console.error('Login error:', err);
-    res.status(500).json({
-      success: false,
-      message: err.message
-    });
+    return next(err);
   }
 });
 
 // ─── LOGOUT (Protected) ───────────────────────────────────
-router.post('/logout', auth, async (req, res) => {
+router.post('/logout', auth, async (req, res, next) => {
   try {
     const session = await Session.findOne({
       _id: req.sessionId,
@@ -122,17 +145,17 @@ router.post('/logout', auth, async (req, res) => {
       session.active = false;
       await session.save();
     }
-    res.json({ success: true, message: 'Logged out successfully' });
+    return res.json({ success: true, message: 'Logged out successfully' });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    return next(err);
   }
 });
 
 // ─── GET CURRENT USER (Protected) ─────────────────────────
-router.get('/me', auth, async (req, res) => {
+router.get('/me', auth, (req, res) => {
   res.json({
     success: true,
-    user: req.user
+    user: req.user,
   });
 });
 

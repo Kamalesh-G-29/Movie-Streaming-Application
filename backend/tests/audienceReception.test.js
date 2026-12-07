@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { classifySentiment } = require('../services/sentiment');
-const { calculatePrediction, summarizeSentiment } = require('../services/audienceReception');
+const { calculatePrediction, summarizeSentiment, buildScoreExplanation, summarizeReviewsText } = require('../services/audienceReception');
 
 test('classifies review text as positive, negative, or neutral', () => {
   assert.equal(classifySentiment('A brilliant and moving film'), 'positive');
@@ -45,4 +45,20 @@ test('reports no score when no reception signals are available', () => {
     reviews: [],
     social: { total: 0, positive: 0, neutral: 0, negative: 0 },
   }), null);
+});
+
+test('builds score explanation weights summing to 100 and summarizes reviews accurately', () => {
+  const explanation = buildScoreExplanation({
+    tmdbRating: 8.2,
+    imdbRating: null,
+    reviews: [{ text: 'Great film', stars: 5 }],
+    social: { positive: 0, neutral: 0, negative: 0 },
+  });
+  assert.equal(explanation.components.length, 2);
+  const totalWeight = explanation.components.reduce((sum, item) => sum + item.normalizedWeight, 0);
+  assert.equal(totalWeight, 100);
+
+  const summary = summarizeReviewsText([{ text: 'Great storytelling', stars: 5 }]);
+  assert.equal(summary.available, true);
+  assert.ok(summary.summary.includes('predominantly positive'));
 });
